@@ -1,13 +1,13 @@
 ---
 layout: archive
-title: "Publications"
-permalink: /publications/
+title: "Research"
+permalink: /research/
+redirect_from:
+  - /publications/
 author_profile: true
 ---
 
-{% if site.author.googlescholar %}
-  <div class="wordwrap">You can also find my articles on <a href="{{site.author.googlescholar}}">my Google Scholar profile</a>.</div>
-{% endif %}
+<p class="research__intro">My research is organized around two main themes: (i) how the built environment affects crime, and how it shapes the behavior and choices of residents, outreach workers and unhoused people; and (ii) the evaluation of predictive policing systems. You can also find my articles on <a href="https://scholar.google.com/citations?user=cK__YlsAAAAJ">my Google Scholar profile</a>.</p>
 
 {% include base_path %}
 
@@ -20,7 +20,7 @@ author_profile: true
         {% continue %}
       {% endif %}
       {% unless title_shown %}
-        <h2>{{ category[1].title }}</h2><hr />
+        <h2 class="research__category">{{ category[1].title }}</h2><hr />
         {% assign title_shown = true %}
       {% endunless %}
       {% include archive-single.html %}

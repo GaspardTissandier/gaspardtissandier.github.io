@@ -79,7 +79,7 @@
     box-shadow: 0 0 10px rgba(#000, 0.25);
   }
 
-  .archive__item-title {
+  .archive__item-title a {
     text-decoration: underline;
   }
 }
@@ -241,5 +241,34 @@
         width: span(7 of 12);
       }
     }
+  }
+}
+
+
+/*
+   Research page: clearer hierarchy and smaller body text
+   ========================================================================== */
+
+/* Category headings (Built Environment, Predictive Policing, Other) */
+.research__category {
+  margin-top: 2em;
+  font-size: $type-size-3;   /* ~25px: the largest level on the page */
+}
+
+/* One entry in a list (a paper, a talk, a course, a post) */
+.list__item {
+  .archive__item-title {
+    margin-top: 1.5em;
+    font-size: $type-size-4; /* ~20px: clearly below the category heading */
+  }
+
+  .archive__item-excerpt {
+    font-size: inherit;      /* undo the theme's 0.75em, sizes are set on p below */
+  }
+
+  p {
+    font-size: 0.85em;       /* ~15px instead of ~18px for status, summary, citation */
+    line-height: 1.5;
+    margin-bottom: 0.5em;
   }
 }
