@@ -27,7 +27,7 @@
     {% endif %}
 
 <h2 class="archive__item-title">
-  {% if post.collection == 'teaching' %}
+  {% if post.collection != 'publications' %}
     <a href="{{ base_path }}{{ post.url }}" rel="permalink">{{ post.title }}</a>
   {% else %}
     {{ post.title }}
