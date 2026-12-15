@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>SF street-level built environment (draft)</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  html, body, #map { height: 100%; margin: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  .panel { background: rgba(255,255,255,0.94); padding: 10px 12px; border-radius: 6px;
+           box-shadow: 0 1px 4px rgba(0,0,0,0.25); font-size: 13px; line-height: 1.4; }
+  .panel h1 { font-size: 15px; margin: 0 0 4px; }
+  .panel p { margin: 4px 0; max-width: 320px; color: #333; }
+  .panel select { width: 100%; font-size: 13px; margin-top: 4px; }
+  .legend-row { display: flex; align-items: center; gap: 6px; margin: 2px 0; }
+  .swatch { width: 22px; height: 6px; border-radius: 2px; }
+  .kde-bar { height: 10px; width: 180px; border-radius: 2px;
+             background: linear-gradient(to right, rgba(252,255,164,0.2), #fca50a, #dd513a, #932667, #420a68); }
+  .popup table { border-collapse: collapse; font-size: 12px; }
+  .popup td { padding: 1px 6px 1px 0; }
+  .popup td.v { text-align: right; font-variant-numeric: tabular-nums; }
+  .muted { color: #666; font-size: 11px; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script>
+const FEATURES = [{"key": "greenery", "label": "Greenery share", "group": "Segmentation (M2F)", "digits": 3}, {"key": "building_share", "label": "Building share", "group": "Segmentation (M2F)", "digits": 3}, {"key": "wall_fence_share", "label": "Wall and fence share", "group": "Segmentation (M2F)", "digits": 3}, {"key": "terrain_share", "label": "Terrain share", "group": "Segmentation (M2F)", "digits": 3}, {"key": "sidewalk_share", "label": "Sidewalk share", "group": "Segmentation (M2F)", "digits": 3}, {"key": "road_share", "label": "Road share", "group": "Segmentation (M2F)", "digits": 3}, {"key": "car_share", "label": "Car share", "group": "Segmentation (M2F)", "digits": 3}, {"key": "sky_share", "label": "Sky share", "group": "Segmentation (M2F)", "digits": 3}, {"key": "benches_per_image", "label": "Benches per image", "group": "Objects (M2F)", "digits": 2}, {"key": "cars_per_image", "label": "Cars per image", "group": "Objects (M2F)", "digits": 2}, {"key": "people_per_image", "label": "People per image", "group": "Objects (M2F)", "digits": 2}, {"key": "trash_cans_per_image", "label": "Trash cans per image", "group": "Objects (M2F)", "digits": 2}, {"key": "color_entropy", "label": "Color entropy", "group": "Visual complexity", "digits": 3}, {"key": "edge_density", "label": "Edge density", "group": "Visual complexity", "digits": 3}, {"key": "depth_median", "label": "Median depth (m)", "group": "Depth (Depth Anything V2)", "digits": 1}, {"key": "depth_entropy", "label": "Depth entropy", "group": "Depth (Depth Anything V2)", "digits": 3}, {"key": "building_depth_entropy", "label": "Building depth entropy", "group": "Depth (Depth Anything V2)", "digits": 3}, {"key": "nonbuilding_depth_entropy", "label": "Non-building depth entropy", "group": "Depth (Depth Anything V2)", "digits": 3}];
+const KDE_BOUNDS = [[37.702522150075986, -122.51929806816928], [37.836892411233634, -122.35249365655916]];
+const META = {"n_segments": 11844, "crime_since": "2023-12-14", "n_incidents": 226312, "bandwidth_m": 150, "kde_max": "8,481", "updated": "2026-12-14"};
+const PALETTE = ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"];   // viridis, 5 classes
+
+const map = L.map("map", { preferCanvas: true }).setView([37.765, -122.44], 13);
+map.createPane("labels");
+map.getPane("labels").style.zIndex = 650;
+map.getPane("labels").style.pointerEvents = "none";
+const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/";
+const base = L.layerGroup([
+  L.tileLayer(ESRI + "World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+    attribution: "Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors",
+    maxNativeZoom: 16, maxZoom: 19 }),
+  L.tileLayer(ESRI + "World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}", {
+    pane: "labels", maxNativeZoom: 16, maxZoom: 19 })
+]).addTo(map);
+const kde = L.imageOverlay("crime_kde.png", KDE_BOUNDS, { opacity: 0.75, interactive: false });
+
+let current = FEATURES[0].key, breaks = [], segLayer = null;
+
+function quantileBreaks(values) {
+  const v = values.filter(x => x !== null && !isNaN(x)).sort((a, b) => a - b);
+  if (v.length === 0) return [];
+  return [0.2, 0.4, 0.6, 0.8].map(q => v[Math.floor(q * (v.length - 1))]);
+}
+function colorFor(v) {
+  if (v === null || v === undefined || isNaN(v)) return "#bdbdbd";
+  let i = 0;
+  while (i < breaks.length && v > breaks[i]) i++;
+  return PALETTE[i];
+}
+function feat(key) { return FEATURES.find(f => f.key === key); }
+function fmt(v, d) { return (v === null || v === undefined || isNaN(v)) ? "n/a" : Number(v).toFixed(d); }
+
+function popupHtml(p) {
+  let rows = "";
+  let group = null;
+  for (const f of FEATURES) {
+    if (f.group !== group) { rows += `<tr><td colspan="2"><b>${f.group}</b></td></tr>`; group = f.group; }
+    rows += `<tr><td>${f.label}</td><td class="v">${fmt(p[f.key], f.digits)}</td></tr>`;
+  }
+  const years = p.year_min === p.year_max ? p.year_min : `${p.year_min}-${p.year_max}`;
+  return `<div class="popup"><b>${p.street || "Street segment"}</b> <span class="muted">CNN ${p.cnn}</span><br>
+          <span class="muted">${p.n_points} points, ${p.n_images} images, captured ${years}</span>
+          <table>${rows}</table></div>`;
+}
+
+const control = L.control({ position: "topright" });
+control.onAdd = function () {
+  const div = L.DomUtil.create("div", "panel");
+  let options = "", group = null;
+  for (const f of FEATURES) {
+    if (f.group !== group) { if (group !== null) options += "</optgroup>"; options += `<optgroup label="${f.group}">`; group = f.group; }
+    options += `<option value="${f.key}">${f.label}</option>`;
+  }
+  options += "</optgroup>";
+  div.innerHTML = `<b>Color streets by</b><select id="feature">${options}</select>
+                   <div id="legend" style="margin-top:8px"></div><div id="kde-legend"></div>`;
+  L.DomEvent.disableClickPropagation(div);
+  L.DomEvent.disableScrollPropagation(div);
+  return div;
+};
+control.addTo(map);
+
+function updateLegend() {
+  const f = feat(current);
+  const edges = [null, ...breaks, null];
+  let html = `<div class="muted">Quintiles across street segments</div>`;
+  for (let i = 0; i < PALETTE.length; i++) {
+    const lo = edges[i] === null ? "" : fmt(edges[i], f.digits);
+    const hi = edges[i + 1] === null ? "" : fmt(edges[i + 1], f.digits);
+    const label = lo === "" ? `&le; ${hi}` : (hi === "" ? `&gt; ${lo}` : `${lo} - ${hi}`);
+    html += `<div class="legend-row"><span class="swatch" style="background:${PALETTE[i]}"></span>${label}</div>`;
+  }
+  html += `<div class="legend-row"><span class="swatch" style="background:#bdbdbd"></span>no value</div>`;
+  document.getElementById("legend").innerHTML = html;
+}
+
+function recolor() {
+  if (!segLayer) return;
+  const values = [];
+  segLayer.eachLayer(l => values.push(l.feature.properties[current]));
+  breaks = quantileBreaks(values);
+  segLayer.setStyle(f => ({ color: colorFor(f.properties[current]), weight: 3, opacity: 0.9 }));
+  updateLegend();
+}
+
+document.getElementById("feature").addEventListener("change", e => { current = e.target.value; recolor(); });
+
+map.on("overlayadd", e => {
+  if (e.layer === kde) document.getElementById("kde-legend").innerHTML =
+    `<div style="margin-top:8px"><b>Crime density</b><div class="kde-bar"></div>
+     <div class="muted">low to high (top: ${META.kde_max} incidents per km&sup2; per year)</div></div>`;
+});
+map.on("overlayremove", e => { if (e.layer === kde) document.getElementById("kde-legend").innerHTML = ""; });
+
+const info = L.control({ position: "topleft" });
+info.onAdd = function () {
+  const div = L.DomUtil.create("div", "panel");
+  div.innerHTML = `<h1>San Francisco street-level built environment</h1>
+    <p>${META.n_segments.toLocaleString()} street segments, colored by the mean over the latest Google Street View
+    capture of each sampled point (Mask2Former segmentation, Depth Anything V2).</p>
+    <p>Crime density: SFPD incident reports since ${META.crime_since}, ${META.n_incidents.toLocaleString()}
+    incidents, kernel density with a ${META.bandwidth_m} m bandwidth.</p>
+    <p class="muted">Draft for review, updated ${META.updated}. Click a street for all its values.</p>`;
+  L.DomEvent.disableClickPropagation(div);
+  return div;
+};
+info.addTo(map);
+
+fetch("segments.geojson")
+  .then(r => r.json())
+  .then(g => {
+    segLayer = L.geoJSON(g, { onEachFeature: (f, l) => l.bindPopup(() => popupHtml(f.properties), { maxWidth: 320 }) }).addTo(map);
+    recolor();
+    L.control.layers({ "Esri World Light Gray": base },
+      { "Street segments (selected feature)": segLayer, "Crime density (all incidents, KDE)": kde },
+      { collapsed: false, position: "bottomright" }).addTo(map);
+  })
+  .catch(err => alert("Could not load segments.geojson: " + err));
+</script>
+</body>
+</html>
